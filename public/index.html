@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Prueba WebSocket STOMP</title>
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1.6.1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js"></script>
+    <style>
+        /* Tus estilos aquí (mantén igual) */
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f0f2f5; }
+        .container { max-width: 1000px; margin: 0 auto; background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .status { padding: 15px; margin: 15px 0; border-radius: 8px; font-weight: bold; font-size: 16px; }
+        .connected { background: #e8f5e8; color: #2e7d32; border: 2px solid #4caf50; }
+        .disconnected { background: #ffebee; color: #c62828; border: 2px solid #f44336; }
+        .message { border-left: 4px solid #2196f3; padding: 12px; margin: 10px 0; background: #fafafa; border-radius: 4px; }
+        .message.system { border-left-color: #9e9e9e; background: #f5f5f5; }
+        .message.error { border-left-color: #f44336; background: #ffebee; }
+        .message.success { border-left-color: #4caf50; background: #e8f5e8; }
+        button { padding: 12px 20px; margin: 8px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; transition: all 0.3s; }
+        .btn-connect { background: #4caf50; color: white; }
+        .btn-connect:hover { background: #45a049; }
+        .btn-disconnect { background: #f44336; color: white; }
+        .btn-disconnect:hover { background: #da190b; }
+        .btn-subscribe { background: #2196f3; color: white; }
+        .btn-subscribe:hover { background: #0b7dda; }
+        .btn-send { background: #ff9800; color: white; }
+        .btn-send:hover { background: #e68a00; }
+        input, select { padding: 12px; margin: 8px; border: 2px solid #ddd; border-radius: 6px; width: 300px; font-size: 14px; }
+        .panel { background: #f8f9fa; padding: 20px; border-radius: 8px; margin: 15px 0; border: 1px solid #e9ecef; }
+        h1, h2, h3 { color: #2c3e50; }
+        .log { background: #2c3e50; color: white; padding: 15px; border-radius: 8px; font-family: monospace; height: 200px; overflow-y: auto; margin: 15px 0; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧪 Cliente de Prueba STOMP WebSocket</h1>
+        
+        <div id="status" class="status disconnected">
+            ⚡ Estado: Desconectado
+        </div>
+        
+        <div class="panel">
+            <h3>🔗 Conexión STOMP</h3>
+            <button id="connectBtn" class="btn-connect">🔗 Conectar STOMP</button>
+            <button id="disconnectBtn" class="btn-disconnect">❌ Desconectar</button>
+            <button id="clearBtn">🧹 Limpiar</button>
+        </div>
+        
+        <div class="panel">
+            <h3>📨 Suscripciones STOMP</h3>
+            <input type="text" id="topicInput" placeholder="/topic/notifications" value="/topic/notifications">
+            <button id="subscribeBtn" class="btn-subscribe">📩 Suscribirse</button>
+            <button id="unsubscribeBtn">📤 Cancelar Suscripción</button>
+        </div>
+        
+        <div class="panel">
+            <h3>📤 Enviar Mensaje STOMP</h3>
+            <input type="text" id="messageInput" placeholder="Escribe tu mensaje...">
+            <button id="sendBtn" class="btn-send">🚀 Enviar Mensaje</button>
+        </div>
+        
+        <div class="panel">
+            <h3>📊 Información de Conexión</h3>
+            <div id="info">Client ID: generando... | Suscripciones: 0</div>
+            <button id="statsBtn">📈 Ver Estadísticas</button>
+        </div>
+        
+        <div class="panel">
+            <h3>📝 Log de Consola</h3>
+            <div class="log" id="consoleLog"></div>
+        </div>
+        
+        <h3>📨 Mensajes Recibidos:</h3>
+        <div id="messages"></div>
+    </div>
+
+    <script>
+        // Variables globales
+        let stompClient = null;
+        let currentSubscription = null;
+        let clientId = 'client_' + Math.random().toString(36).substr(2, 9);
+        let subscriptionCount = 0;
+
+        // Funciones de utilidad
+        function logToConsole(message, type = 'info') {
+            const consoleDiv = document.getElementById('consoleLog');
+            const logEntry = document.createElement('div');
+            logEntry.innerHTML = `<span style="color: ${type === 'error' ? '#ff6b6b' : type === 'success' ? '#51cf66' : '#339af0'}">${new Date().toLocaleTimeString()}</span> ${message}`;
+            consoleDiv.appendChild(logEntry);
+            consoleDiv.scrollTop = consoleDiv.scrollHeight;
+        }
+
+        function updateStatus(connected) {
+            const statusDiv = document.getElementById('status');
+            statusDiv.innerHTML = connected ? 
+                '✅ Conectado al servidor STOMP WebSocket' : 
+                '❌ Desconectado';
+            statusDiv.className = `status ${connected ? 'connected' : 'disconnected'}`;
+        }
+
+        function updateInfo() {
+            document.getElementById('info').textContent = 
+                `Client ID: ${clientId} | Suscripciones: ${subscriptionCount}`;
+        }
+
+        function addMessage(sender, text, type = 'message') {
+            const messagesDiv = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${type}`;
+            messageDiv.innerHTML = `
+                <strong>${sender}:</strong> ${text}
+                <br><small>${new Date().toLocaleTimeString()}</small>
+            `;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function clearMessages() {
+            document.getElementById('messages').innerHTML = '';
+            document.getElementById('consoleLog').innerHTML = '';
+        }
+
+        // Funciones principales de STOMP
+        function connect() {
+            console.log('🔄 Intentando conectar al servidor STOMP...');
+            logToConsole('🔄 Intentando conectar al servidor STOMP...');
+            
+            const socket = new SockJS('http://localhost:9999/ws');
+            
+            stompClient = new StompJs.Client({
+                webSocketFactory: () => socket,
+                debug: function(str) {
+                    logToConsole('STOMP: ' + str);
+                },
+                reconnectDelay: 1000,
+                heartbeatIncoming: 1000,
+                heartbeatOutgoing: 1000,
+                connectHeaders: {
+                    'heart-beat': '10000,10000',
+                    'accept-version': '1.2,1.1,1.0'
+                }
+            });
+            
+            stompClient.onConnect = function(frame) {
+                console.log('✅ Conectado al servidor STOMP: ' + frame.headers.server);
+                logToConsole('✅ Conectado al servidor STOMP: ' + frame.headers.server, 'success');
+                updateStatus(true);
+                addMessage('Sistema', 'Conectado al servidor STOMP WebSocket', 'system');
+                updateInfo();
+            };
+            
+            stompClient.onStompError = function(frame) {
+                logToConsole('❌ Error STOMP: ' + frame.headers['message'], 'error');
+                addMessage('Error', 'Error STOMP: ' + frame.headers['message'], 'error');
+            };
+            
+            stompClient.onWebSocketError = function(error) {
+                logToConsole('❌ Error WebSocket: ' + error, 'error');
+                addMessage('Error', 'Error WebSocket: ' + error, 'error');
+                updateStatus(false);
+            };
+            
+            stompClient.onDisconnect = function() {
+                logToConsole('🔌 Desconectado del servidor STOMP');
+                updateStatus(false);
+                addMessage('Sistema', 'Desconectado del servidor', 'system');
+            };
+            
+            stompClient.activate();
+        }
+
+        function disconnect() {
+            if (stompClient) {
+                logToConsole('🔌 Desconectando del servidor STOMP...');
+                if (currentSubscription) {
+                    currentSubscription.unsubscribe();
+                    currentSubscription = null;
+                    subscriptionCount = 0;
+                    updateInfo();
+                }
+                stompClient.deactivate();
+            }
+        }
+
+        function subscribe() {
+            if (!stompClient || !stompClient.connected) {
+                alert('⚠️ Primero debes conectarte al servidor STOMP');
+                return;
+            }
+            
+            const topic = document.getElementById('topicInput').value;
+            if (!topic) {
+                alert('⚠️ Ingresa un topic válido');
+                return;
+            }
+            
+            if (currentSubscription) {
+                currentSubscription.unsubscribe();
+                logToConsole('📤 Suscripción anterior cancelada');
+            }
+            
+            currentSubscription = stompClient.subscribe(topic, function(message) {
+                try {
+                    console.log('📩 Mensaje recibido: ' + message.body);
+                    const data = JSON.parse(message.body);
+                    
+                    logToConsole(`📩 Mensaje recibido de ${topic}: ${data.message}`);
+                    
+                    addMessage(topic, data.message || data.body, 'message');
+                    
+                } catch (e) {
+                    logToConsole(`📩 Mensaje recibido de ${topic}: ${message.body}`);
+                    addMessage(topic, message.body, 'message');
+                }
+            });
+            
+            subscriptionCount++;
+            logToConsole(`📩 Suscrito a: ${topic}`, 'success');
+            addMessage('Sistema', `Suscrito a: ${topic}`, 'success');
+            updateInfo();
+        }
+
+        function unsubscribe() {
+            if (currentSubscription) {
+                currentSubscription.unsubscribe();
+                currentSubscription = null;
+                subscriptionCount = 0;
+                logToConsole('📤 Suscripción cancelada', 'success');
+                addMessage('Sistema', 'Suscripción cancelada', 'success');
+                updateInfo();
+            }
+        }
+
+        function sendMessage() {
+            if (!stompClient || !stompClient.connected) {
+                alert('⚠️ Primero debes conectarte al servidor STOMP');
+                return;
+            }
+            
+            const message = document.getElementById('messageInput').value;
+            if (!message) {
+                alert('⚠️ Escribe un mensaje');
+                return;
+            }
+            
+            const topic = document.getElementById('topicInput').value;
+            
+            stompClient.publish({
+                destination: topic,
+                body: JSON.stringify({
+                    text: message,
+                    clientId: clientId,
+                    timestamp: new Date().toISOString(),
+                    type: 'chat_message'
+                })
+            });
+            
+            logToConsole(`📤 Mensaje enviado a ${topic}: ${message}`);
+            addMessage('Yo (' + topic + ')', message, 'message');
+            document.getElementById('messageInput').value = '';
+        }
+
+        function getStats() {
+            fetch('http://localhost:9999/stats')
+                .then(response => response.json())
+                .then(data => {
+                    logToConsole('📊 Estadísticas del servidor: ' + JSON.stringify(data));
+                    addMessage('Sistema', 'Estadísticas: ' + JSON.stringify(data), 'system');
+                })
+                .catch(error => {
+                    logToConsole('❌ Error obteniendo estadísticas: ' + error, 'error');
+                });
+        }
+
+        // Event listeners - ¡ESTO ES LO MÁS IMPORTANTE!
+        document.addEventListener('DOMContentLoaded', function() {
+            // Asignar event listeners a los botones
+            document.getElementById('connectBtn').addEventListener('click', connect);
+            document.getElementById('disconnectBtn').addEventListener('click', disconnect);
+            document.getElementById('clearBtn').addEventListener('click', clearMessages);
+            document.getElementById('subscribeBtn').addEventListener('click', subscribe);
+            document.getElementById('unsubscribeBtn').addEventListener('click', unsubscribe);
+            document.getElementById('sendBtn').addEventListener('click', sendMessage);
+            document.getElementById('statsBtn').addEventListener('click', getStats);
+            
+            // Event listener para Enter en el input
+            document.getElementById('messageInput').addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') {
+                    sendMessage();
+                }
+            });
+            
+            // Inicializar
+            updateInfo();
+            logToConsole('✅ Aplicación cargada. Haz clic en "Conectar STOMP" para comenzar.');
+            addMessage('Sistema', 'Aplicación cargada. Conecta al servidor para comenzar.', 'system');
+        });
+    </script>
+</body>
+</html>
